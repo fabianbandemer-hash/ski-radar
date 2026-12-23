@@ -403,8 +403,9 @@ function stop() {
   try { if (S.wl) S.wl.release(); } catch (e) {}
   S.wl = null; ui();
 }
-$('go').addEventListener('click', async () => {
-  if (S.run) { stop(); return; }
+$('go').addEventListener('click', () => { if (S.run) stop(); else begin(false); });
+async function begin(any) {
+  S.anyDev = any;
   audioOn(); wake();
   S.err = ''; S.cnt = 0; S.k = null; S.brg = null; S.startT = now(); S.seen.clear(); S.all.clear(); S.target = ''; S.listT = 0; chips();
   const pc = startCompass().catch(e => { S.err = 'Kompass: ' + ((e && e.message) || e); return false; });
@@ -419,15 +420,15 @@ $('go').addEventListener('click', async () => {
   ui();
   try { await startBLE(); hint('Suche läuft …'); }
   catch (e) { S.run = false; stopBLE(); S.err = (e && (e.name + ': ' + e.message)) || String(e); hint(bleMsg(e)); }
+  S.anyDev = false;
   ui();
-});
+}
 $('any').addEventListener('click', async () => {
   const bt = navigator.bluetooth;
   if (bt && bt.requestLEScan && S.run && S.api === 'scan') { chips(true); hint('Wähl unten das Gerät mit dem stärksten Signal (Zahl nahe 0).'); return; }
   if (S.run) stop();
-  S.anyDev = true; S.dev = null;
-  $('go').click();
-  S.anyDev = false;
+  S.dev = null;
+  begin(true);
 });
 $('peil').addEventListener('click', () => { if (S.peil) endPeil(); else startPeil(); ui(); });
 $('snd').addEventListener('click', () => { S.snd = !S.snd; if (S.snd) audioOn(); save(); ui(); });
