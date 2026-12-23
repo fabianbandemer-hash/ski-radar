@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ski-Radar</title>
+<meta name="claude:search" content="Ein Radar zum Wiederfinden eines Bluetooth-Beacons am Ski: Die Seite misst die Signalstärke, schätzt die Entfernung und zeigt den Beacon als grünen Punkt auf einem dunklen Radarschirm. Je näher man kommt, desto schneller piept das Handy. Eine Rundum-Peilung mit dem Kompass liefert die Richtung, ein Demo-Modus simuliert einen versteckten Beacon. Ähnlich einem Metalldetektor oder Lawinensuchgerät.">
+<meta name="theme-color" content="#04170f">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#04170f;--panel:#0b2a1c;--line:#1f4d37;--ink:#e3fbec;--dim:#9cc8ae;--ph:#52ff9a;--hot:#ff6a3d}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:560px;margin:0 auto;padding:10px 16px 32px}
+h1,.big,#trend{font-family:"Chakra Petch",Inter,system-ui,sans-serif;font-weight:600;line-height:1.05}
+button,input{font:inherit;font-size:16px;color:inherit}
+button{min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 14px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--ph);outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0 2px}
+h1{margin:0;font-size:32px}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-size:14px;color:var(--dim);white-space:nowrap}
+.pill i{width:10px;height:10px;border-radius:50%;background:#4d6b5c;display:inline-block}
+.pill.on i{background:var(--ph);box-shadow:0 0 10px var(--ph)}
+.pill.warn i{background:var(--hot)}
+</style>
+<header><h1>Ski-Radar</h1><span class="pill" id="stat"><i></i><span id="statT">bereit</span></span></header>
+
+<style>
+.scope{position:relative;width:min(100%,60vh);margin:6px auto 0;aspect-ratio:1/1}
+#radar{width:100%;height:100%;display:block;touch-action:none}
+</style>
+<section class="scope"><canvas id="radar" role="img" aria-label="Radarschirm: Mitte bist du, der grüne Punkt ist der Beacon"></canvas></section>
+
+<style>
+.read{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;margin-top:10px;align-items:end}
+.big{font-size:50px}
+.lbl{font-size:13px;color:var(--dim)}
+#trend{font-size:26px}
+.warm{color:var(--ph)}.cold{color:var(--hot)}
+#hint{margin:10px 0 4px;color:var(--ink);min-height:3em;font-size:15px}
+</style>
+<section class="read" aria-live="polite">
+  <div><div class="lbl">Entfernung (Schätzung)</div><div class="big" id="dist">–</div></div>
+  <div><div id="trend">–</div><div class="lbl"><span id="rssi">–</span> · <span id="who">kein Beacon</span></div></div>
+</section>
+<p id="hint">Drück „Suche starten“ und wähl deinen Beacon aus.</p>
+
+<style>
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+#go{grid-column:1/-1;background:var(--ph);color:#03140c;border:0;font-weight:600;font-size:18px;min-height:56px}
+#go.stop{background:var(--hot);color:#1d0700}
+#chips{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
+#chips:empty{display:none}
+#chips button{min-height:44px;font-size:15px}
+#chips button[aria-pressed=true]{border-color:var(--ph);color:var(--ph)}
+.demo{display:none;grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.isdemo .demo{display:grid}
+</style>
+<section class="ctl">
+  <button id="go" type="button">Suche starten</button>
+  <button id="peil" type="button" disabled>Rundum peilen</button>
+  <button id="snd" type="button" aria-pressed="true">Ton: an</button>
+  <div id="chips"></div>
+  <div class="demo"><button id="tl" type="button">↺ drehen</button><button id="st" type="button">1 m vor</button><button id="tr" type="button">drehen ↻</button></div>
+</section>
+
+<style>
+details{margin-top:16px;border-top:1px solid var(--line);padding-top:6px}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+details ol{padding-left:1.3em;margin:4px 0 8px}
+details li{margin:4px 0}
+.f{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:12px;align-items:center;margin:12px 0}
+.f small{display:block;color:var(--dim);font-size:13px}
+.f input[type=text],.f input[type=number]{width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#062013;padding:0 10px}
+.f input[type=checkbox]{width:28px;height:28px;justify-self:end;accent-color:var(--ph)}
+#cal{width:100%}
+#dbgT{white-space:pre-wrap;font-size:13px;color:var(--dim);margin:4px 0}
+.note{font-size:13px;color:var(--dim);margin-top:18px}
+</style>
+<details id="help">
+  <summary>Einrichtung auf dem iPhone</summary>
+  <ol>
+    <li>Safari und die Claude-App können kein Bluetooth. Installier die kostenlose App <b>Bluefy – Web BLE Browser</b>.</li>
+    <li>In Bluefy: Einstellungen (Zahnrad) → <b>Enable BLE Advertisements</b> einschalten → Bluefy komplett schließen und neu öffnen.</li>
+    <li>Diese Seite in Bluefy über ihre https-Adresse öffnen.</li>
+    <li>„Suche starten“ → im Fenster deinen Beacon (z. B. SKI-L) wählen → Bewegung/Kompass erlauben.</li>
+    <li>Lautlos-Schalter aus, Lautstärke hoch. Damit der Bildschirm nicht ausgeht: Einstellungen → Anzeige → Automatische Sperre länger stellen.</li>
+  </ol>
+  <p class="lbl">Rundum peilen: Handy flach vor die Brust halten und dich langsam einmal im Kreis drehen (ca. 10 s). Dein Körper schirmt das Signal nach hinten ab, so findet die App die Richtung mit dem stärksten Signal.</p>
+</details>
+
+<details id="opts">
+  <summary>Einstellungen</summary>
+  <label class="f"><span>Name beginnt mit<small>z. B. SKI für SKI-L und SKI-R</small></span><input id="pre" type="text" value="SKI" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+  <label class="f"><span>Signal bei 1 m (dBm)<small>Datenblatt −59, besser selbst messen</small></span><input id="p1" type="number" step="1" min="-100" max="-20" value="-59" inputmode="numeric"></label>
+  <button id="cal" type="button" disabled>1-m-Wert messen (5 s, Handy 1 m vom Beacon)</button>
+  <label class="f"><span>Umgebungsfaktor<small>2 = freie Sicht, 2,5–3 = Schnee, Bäume</small></span><input id="nf" type="number" step="0.1" min="1.5" max="4" value="2" inputmode="decimal"></label>
+  <label class="f"><span>Demo-Modus<small>Simuliert einen versteckten Beacon, ohne Bluetooth</small></span><input id="demo" type="checkbox"></label>
+</details>
+
+<details id="dbg">
+  <summary>Diagnose</summary>
+  <pre id="dbgT">–</pre>
+</details>
+
+<p class="note">Entfernung und Richtung werden aus der Signalstärke geschätzt. Schnee, Bäume und dein Körper verfälschen sie. Verlass dich deshalb vor allem auf „wärmer/kälter“ und das Piepen.</p>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const cv = $('radar'), cx = cv.getContext('2d');
+const RM = matchMedia('(prefers-reduced-motion: reduce)');
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+const wrap = a => ((a % 360) + 360) % 360;
+const adiff = (a, b) => ((a - b + 540) % 360) - 180;
+const now = () => performance.now();
+
+const S = {
+  run: false, demo: false, pre: 'SKI', p1: -59, nf: 2, snd: true,
+  h: null, hSrc: '', compass: false,
+  k: null, P: 16, fast: null, slow: null, raw: null, last: 0, cnt: 0, cnt0: 0, rate: 0, startT: 0,
+  name: '', seen: new Map(), target: '', api: '', err: '', dev: null, devPre: '', ab: null, scan: null, watchT: 0,
+  brg: null, brgT: 0, brgK: null, q: 0, peil: null, cal: null, found: false,
+  msg: '', msgT: 0, wl: null
+};
+
+const KEY = 'skiradar-v1';
+try {
+  const o = JSON.parse(localStorage.getItem(KEY) || '{}');
+  for (const k of ['pre', 'p1', 'nf', 'snd']) if (k in o) S[k] = o[k];
+} catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ pre: S.pre, p1: S.p1, nf: S.nf, snd: S.snd })); } catch (e) {} };
+$('pre').value = S.pre; $('p1').value = S.p1; $('nf').value = S.nf;
+
+const dist = r => clamp(10 ** ((S.p1 - r) / (10 * S.nf)), 0.1, 200);
+const fmtD = d => d < 1 ? '< 1 m' : d > 60 ? '> 60 m' : (d < 10 ? d.toFixed(1).replace('.', ',') : String(Math.round(d))) + ' m';
+const fresh = () => S.k != null && now() - S.last < 4000;
+const stale = () => S.brg != null && (now() - S.brgT > 30000 || (S.k != null && S.brgK != null && S.k < S.brgK - 6));
+function hint(t) { S.msg = t; S.msgT = now(); $('hint').textContent = t; }
+
+/* ---------- Signal verarbeiten ---------- */
+function feed(r, name) {
+  const t = now();
+  if (name) S.name = name;
+  S.raw = r; S.cnt++;
+  if (S.k == null || t - S.last > 5000) { S.k = r; S.P = 16; S.fast = r; S.slow = r; }
+  else {
+    S.P += 0.8; const K = S.P / (S.P + 16); S.k += K * (r - S.k); S.P *= 1 - K;
+    const dt = Math.min(2000, t - S.last);
+    S.fast += (1 - Math.exp(-dt / 1200)) * (r - S.fast);
+    S.slow += (1 - Math.exp(-dt / 5000)) * (r - S.slow);
+  }
+  S.last = t;
+  if (S.cal) S.cal.push(r);
+  if (S.peil && S.h != null) S.peil.s.push([S.h, r]);
+}
+
+function onAdv(e) {
+  const r = e.rssi;
+  if (typeof r !== 'number' || r === 127 || r >= 0) return;
+  const name = (e.device && e.device.name) || e.name || '';
+  if (S.api === 'scan') {
+    if (!name.toUpperCase().startsWith(S.pre.toUpperCase())) return;
+    const isNew = !S.seen.has(name);
+    S.seen.set(name, now());
+    if (!S.target) S.target = name;
+    if (isNew) chips();
+    if (name !== S.target) return;
+  }
+  feed(r, name || S.name);
+}
+
+function chips() {
+  const c = $('chips'); c.textContent = '';
+  if (S.seen.size < 2) return;
+  for (const n of S.seen.keys()) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = n; b.setAttribute('aria-pressed', String(n === S.target));
+    b.addEventListener('click', () => { S.target = n; S.k = null; S.brg = null; S.name = n; chips(); });
+    c.append(b);
+  }
+}
+
+/* ---------- Bluetooth ---------- */
+async function startBLE() {
+  const bt = navigator.bluetooth;
+  if (!bt) throw new Error('nobt');
+  if (bt.requestLEScan) {
+    S.api = 'scan';
+    bt.addEventListener('advertisementreceived', onAdv);
+    S.scan = await bt.requestLEScan({ acceptAllAdvertisements: true, keepRepeatedDevices: true });
+    return;
+  }
+  S.api = 'device';
+  if (!S.dev || S.devPre !== S.pre) {
+    S.dev = await bt.requestDevice({ filters: [{ namePrefix: S.pre }] });
+    S.devPre = S.pre;
+  }
+  S.name = S.dev.name || S.pre;
+  if (typeof S.dev.watchAdvertisements !== 'function') throw new Error('noadv');
+  S.dev.addEventListener('advertisementreceived', onAdv);
+  await watch();
+}
+
+async function watch() {
+  const d = S.dev; if (!d) return;
+  S.watchT = now();
+  try { if (S.ab) S.ab.abort(); } catch (e) {}
+  try { if (d.watchingAdvertisements && d.unwatchAdvertisements) d.unwatchAdvertisements(); } catch (e) {}
+  S.ab = typeof AbortController === 'function' ? new AbortController() : null;
+  try { await d.watchAdvertisements(S.ab ? { signal: S.ab.signal } : undefined); }
+  catch (e) { if (e && e.name === 'TypeError') await d.watchAdvertisements(); else throw e; }
+}
+
+function stopBLE() {
+  try { if (S.scan) S.scan.stop(); } catch (e) {}
+  S.scan = null;
+  try { if (navigator.bluetooth) navigator.bluetooth.removeEventListener('advertisementreceived', onAdv); } catch (e) {}
+  try { if (S.ab) S.ab.abort(); } catch (e) {}
+  try { if (S.dev && S.dev.unwatchAdvertisements) S.dev.unwatchAdvertisements(); } catch (e) {}
+  try { if (S.dev) S.dev.removeEventListener('advertisementreceived', onAdv); } catch (e) {}
+}
+
+function bleMsg(e) {
+  const n = e && e.name, m = (e && e.message) || String(e);
+  if (m === 'nobt') return 'Dieser Browser kann kein Bluetooth. Öffne die Seite auf dem iPhone in Bluefy, oder probier den Demo-Modus in den Einstellungen.';
+  if (m === 'noadv') return 'Dieser Browser liefert keine Signalstärke. In Bluefy: Einstellungen → „Enable BLE Advertisements“ an, Bluefy neu starten.';
+  if (n === 'NotFoundError') return 'Kein Beacon ausgewählt. Ist er eingeschaltet und beginnt sein Name mit „' + S.pre + '“?';
+  if (n === 'SecurityError') return 'Bluetooth ist auf dieser Seite gesperrt. Öffne die Seite direkt über ihre https-Adresse in Bluefy.';
+  if (n === 'NotAllowedError') return 'Bluetooth wurde nicht erlaubt. In den iPhone-Einstellungen Bluetooth für Bluefy erlauben.';
+  return 'Bluetooth-Fehler: ' + m;
+}
+
+/* ---------- Kompass ---------- */
+let oriOn = false;
+function onOri(e) {
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading)) { h = e.webkitCompassHeading; S.hSrc = 'iOS-Kompass'; }
+  else if (e.absolute && e.alpha != null) { h = 360 - e.alpha; S.hSrc = 'absolute Lage'; }
+  if (h == null) return;
+  S.compass = true;
+  S.h = S.h == null ? wrap(h) : wrap(S.h + 0.35 * adiff(h, S.h));
+  peilStep();
+}
+async function startCompass() {
+  if (oriOn) return true;
+  const D = window.DeviceOrientationEvent;
+  if (!D) return false;
+  if (typeof D.requestPermission === 'function') {
+    const r = await D.requestPermission();
+    if (r !== 'granted') throw new Error('nicht erlaubt');
+  }
+  addEventListener('deviceorientationabsolute', onOri, true);
+  addEventListener('deviceorientation', onOri, true);
+  oriOn = true;
+  return true;
+}
+
+/* ---------- Rundum-Peilung ---------- */
+function startPeil() {
+  if (S.h == null) { hint('Kein Kompass verfügbar – nutze „wärmer/kälter“ und das Piepen.'); return; }
+  S.peil = { t: now(), s: [], bins: new Uint8Array(24), turn: 0, lh: S.h, auto: S.demo && !S.compass };
+  S.brg = null;
+  hint('Handy flach vor die Brust halten und dich langsam einmal im Kreis drehen.');
+}
+function peilStep() {
+  const p = S.peil; if (!p || S.h == null) return;
+  p.turn += Math.abs(adiff(S.h, p.lh)); p.lh = S.h;
+  p.bins[Math.floor(wrap(S.h) / 15) % 24] = 1;
+  let cov = 0; for (const b of p.bins) cov += b;
+  if (cov >= 23 || p.turn >= 360 || now() - p.t > 30000) endPeil();
+}
+function endPeil() {
+  const p = S.peil; S.peil = null;
+  if (!p || p.s.length < 10) { hint('Zu wenig Messwerte. Langsamer drehen und nochmal peilen.'); return; }
+  const n = 24, sum = new Float64Array(n), cnt = new Float64Array(n), v = new Float64Array(n);
+  for (const [h, r] of p.s) { const b = Math.floor(wrap(h) / 15) % n; sum[b] += r; cnt[b]++; }
+  for (let i = 0; i < n; i++) if (p.bins[i] && !cnt[i]) { sum[i] = -105; cnt[i] = 1; }
+  let mx = -1e9, mn = 1e9;
+  for (let i = 0; i < n; i++) {
+    let a = 0, w = 0;
+    for (let j = 0; j < n; j++) {
+      if (!cnt[j]) continue;
+      let dd = Math.abs(i - j); dd = Math.min(dd, n - dd) * 15;
+      const ww = Math.exp(-(dd * dd) / (2 * 25 * 25)) * cnt[j];
+      a += ww * sum[j] / cnt[j]; w += ww;
+    }
+    v[i] = w ? a / w : NaN;
+    if (w) { mx = Math.max(mx, v[i]); mn = Math.min(mn, v[i]); }
+  }
+  let sx = 0, sy = 0;
+  for (let i = 0; i < n; i++) {
+    if (!(v[i] >= mx - 1.5)) continue;
+    const w = v[i] - (mx - 1.5) + 0.2, a = rad(i * 15 + 7.5);
+    sx += w * Math.sin(a); sy += w * Math.cos(a);
+  }
+  S.brg = wrap(deg(Math.atan2(sx, sy))); S.q = mx - mn; S.brgT = now(); S.brgK = S.k;
+  hint(S.q < 3 ? 'Peilung unsicher, kaum Unterschied rundum. Lieber nochmal langsam drehen.' : 'Richtung gefunden – geh in Richtung des grünen Punkts.');
+}
+
+/* ---------- Ton ---------- */
+let ac = null;
+function audioOn() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.resume) ac.resume();
+    const b = ac.createBuffer(1, 1, 22050), s = ac.createBufferSource();
+    s.buffer = b; s.connect(ac.destination); s.start(0);
+  } catch (e) {}
+}
+function beep(f, d) {
+  if (!ac || ac.state !== 'running') return;
+  const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+  o.type = 'square'; o.frequency.value = f;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.22, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+}
+function tick() {
+  let wait = 400;
+  if (S.run && S.snd && fresh()) {
+    const x = clamp((S.k + 92) / 50, 0, 1);
+    beep(500 + 1000 * x, 0.045);
+    wait = 1400 * Math.pow(0.05, x);
+  }
+  setTimeout(tick, Math.max(70, wait));
+}
+tick();
+
+/* ---------- Bildschirm wach halten ---------- */
+function wake() {
+  try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { S.wl = l; }).catch(() => {}); } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (S.run && document.visibilityState === 'visible') wake(); });
+
+/* ---------- Demo ---------- */
+const W = { x: 0, y: 0, bx: 0, by: 0, timer: 0 };
+const gauss = () => { let u = 0; while (!u) u = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random()); };
+function demoPlace() {
+  const d = 8 + Math.random() * 14, b = Math.random() * 360;
+  W.x = 0; W.y = 0; W.bx = d * Math.sin(rad(b)); W.by = d * Math.cos(rad(b));
+}
+function demoTick() {
+  if (S.peil && S.peil.auto) { S.h = wrap((S.h || 0) + 12); peilStep(); }
+  const dx = W.bx - W.x, dy = W.by - W.y, d = Math.max(0.2, Math.hypot(dx, dy));
+  const b = wrap(deg(Math.atan2(dx, dy)));
+  const body = 9 * (1 - Math.cos(rad(adiff(b, S.h || 0)))) / 2;
+  const r = -59 - 22 * Math.log10(d) - body - 2 + gauss() * 2.5;
+  if (d < 0.8 && !S.found) {
+    S.found = true; hint('Gefunden! Ein neuer Beacon wird versteckt …');
+    setTimeout(() => { demoPlace(); S.found = false; S.brg = null; S.k = null; }, 3500);
+  }
+  if (r > -100) feed(Math.round(r), 'SKI-DEMO');
+}
+function demoTurn(a) { if (!S.compass) { S.h = wrap((S.h || 0) + a); peilStep(); } }
+$('tl').addEventListener('click', () => demoTurn(-20));
+$('tr').addEventListener('click', () => demoTurn(20));
+$('st').addEventListener('click', () => { const h = rad(S.h || 0); W.x += Math.sin(h); W.y += Math.cos(h); });
+let drag = null;
+cv.addEventListener('pointerdown', e => { if (S.demo && !S.compass) { drag = e.clientX; cv.setPointerCapture(e.pointerId); } });
+cv.addEventListener('pointermove', e => { if (drag != null) { demoTurn((drag - e.clientX) * 0.6); drag = e.clientX; } });
+cv.addEventListener('pointerup', () => { drag = null; });
+cv.addEventListener('pointercancel', () => { drag = null; });
+
+/* ---------- Start / Stopp ---------- */
+function stop() {
+  S.run = false; stopBLE(); clearInterval(W.timer); S.peil = null; S.cal = null;
+  try { if (S.wl) S.wl.release(); } catch (e) {}
+  S.wl = null; ui();
+}
+$('go').addEventListener('click', async () => {
+  if (S.run) { stop(); return; }
+  audioOn(); wake();
+  S.err = ''; S.cnt = 0; S.k = null; S.brg = null; S.startT = now(); S.seen.clear(); S.target = ''; chips();
+  const pc = startCompass().catch(e => { S.err = 'Kompass: ' + ((e && e.message) || e); return false; });
+  S.run = true;
+  if (S.demo) {
+    S.api = 'demo'; S.name = 'SKI-DEMO'; demoPlace();
+    W.timer = setInterval(demoTick, 200);
+    pc.then(() => setTimeout(() => { if (S.h == null) S.h = 0; }, 1200));
+    hint('Demo: Ein Beacon ist irgendwo im Umkreis von 25 m versteckt. Erst rundum peilen, dann „1 m vor“.');
+    ui(); return;
+  }
+  ui();
+  try { await startBLE(); hint('Suche läuft …'); }
+  catch (e) { S.run = false; stopBLE(); S.err = (e && (e.name + ': ' + e.message)) || String(e); hint(bleMsg(e)); }
+  ui();
+});
+$('peil').addEventListener('click', () => { if (S.peil) endPeil(); else startPeil(); ui(); });
+$('snd').addEventListener('click', () => { S.snd = !S.snd; if (S.snd) audioOn(); save(); ui(); });
+$('cal').addEventListener('click', () => {
+  if (!fresh()) return;
+  S.cal = []; hint('Halte das Handy genau 1 m vom Beacon entfernt, freie Sicht, nicht bewegen …');
+  setTimeout(() => {
+    const a = S.cal || []; S.cal = null;
+    if (a.length < 5) { hint('Zu wenig Messwerte für die Kalibrierung.'); return; }
+    a.sort((x, y) => x - y);
+    const m = a[Math.floor(a.length / 2)];
+    S.p1 = m; $('p1').value = m; save();
+    hint('1-m-Wert gespeichert: ' + m + ' dBm.');
+  }, 5000);
+});
+$('demo').addEventListener('change', () => {
+  if (S.run) stop();
+  S.demo = $('demo').checked;
+  document.body.classList.toggle('isdemo', S.demo);
+  hint(S.demo ? 'Demo-Modus an: „Suche starten“ versteckt einen virtuellen Beacon.' : 'Drück „Suche starten“ und wähl deinen Beacon aus.');
+  ui();
+});
+$('pre').addEventListener('change', () => { const v = $('pre').value.trim().toUpperCase(); if (v) { S.pre = v; save(); } $('pre').value = S.pre; });
+$('p1').addEventListener('change', () => { const v = parseFloat($('p1').value); if (v <= -20 && v >= -100) { S.p1 = Math.round(v); save(); } $('p1').value = S.p1; });
+$('nf').addEventListener('change', () => { const v = parseFloat(String($('nf').value).replace(',', '.')); if (v >= 1.5 && v <= 4) { S.nf = v; save(); } $('nf').value = S.nf; });
+
+/* ---------- Anzeige ---------- */
+function ui() {
+  const t = now(), f = fresh();
+  const st = $('stat');
+  st.className = 'pill' + (S.run ? (f ? ' on' : ' warn') : '');
+  $('statT').textContent = !S.run ? 'bereit' : f ? 'Signal' : 'sucht …';
+  $('dist').textContent = f ? fmtD(dist(S.k)) : '–';
+  $('rssi').textContent = f ? Math.round(S.k) + ' dBm' : '–';
+  $('who').textContent = S.name || 'kein Beacon';
+  const tr = $('trend'), dd = f ? S.fast - S.slow : 0;
+  tr.textContent = !f ? '–' : dd > 1.5 ? 'wärmer ↑' : dd < -1.5 ? 'kälter ↓' : 'gleich';
+  tr.className = !f ? '' : dd > 1.5 ? 'warm' : dd < -1.5 ? 'cold' : '';
+  const go = $('go');
+  go.textContent = S.run ? 'Stopp' : 'Suche starten';
+  go.classList.toggle('stop', S.run);
+  const pb = $('peil');
+  pb.disabled = !(S.run && S.h != null && S.k != null && t - S.last < 15000);
+  pb.textContent = S.peil ? 'Peilung beenden' : 'Rundum peilen';
+  const sb = $('snd');
+  sb.textContent = 'Ton: ' + (S.snd ? 'an' : 'aus'); sb.setAttribute('aria-pressed', String(S.snd));
+  $('cal').disabled = !(S.run && f && !S.demo);
+
+  if (t - S.msgT > 5000 && !S.peil) {
+    let m;
+    if (!S.run) m = S.demo ? 'Demo-Modus an: „Suche starten“ versteckt einen virtuellen Beacon.' : 'Drück „Suche starten“ und wähl deinen Beacon aus.';
+    else if (!f) m = S.cnt === 0 && t - S.startT > 8000
+      ? 'Noch kein Signal. In Bluefy „Enable BLE Advertisements“ einschalten und Bluefy neu starten. Hat der Beacon Batterie?'
+      : 'Kein Signal – geh ein Stück in eine andere Richtung oder warte kurz.';
+    else if (dist(S.k) < 1.5) m = 'Ganz nah! Handy dicht über den Schnee schwenken – wo es am schnellsten piept, liegt der Ski.';
+    else if (S.h == null) m = 'Ohne Kompass gibt es nur die Entfernung: geh dorthin, wo es schneller piept.';
+    else if (S.brg == null) m = 'Drück „Rundum peilen“, um die Richtung zu bestimmen.';
+    else if (stale()) m = 'Es wird kälter oder die Peilung ist alt – nochmal rundum peilen.';
+    else m = 'Geh in Richtung des grünen Punkts. Wird es kälter, neu peilen.';
+    $('hint').textContent = m;
+  }
+
+  if ($('dbg').open) {
+    const bt = navigator.bluetooth;
+    $('dbgT').textContent = [
+      'Modus: ' + (S.api || '–') + (S.run ? ' (läuft)' : ''),
+      'Web Bluetooth: ' + (bt ? 'ja' : 'nein') + ', requestLEScan: ' + (bt && bt.requestLEScan ? 'ja' : 'nein'),
+      'Kompass: ' + (S.h != null ? Math.round(S.h) + '° (' + (S.hSrc || 'manuell') + ')' : 'kein Wert'),
+      'Pakete: ' + S.cnt + ' gesamt, ' + S.rate.toFixed(1) + ' pro s',
+      'Letzter Rohwert: ' + (S.raw ?? '–') + ' dBm, gefiltert: ' + (S.k != null ? S.k.toFixed(1) : '–'),
+      'Peilung: ' + (S.brg != null ? Math.round(S.brg) + '°, Kontrast ' + S.q.toFixed(1) + ' dB' : '–'),
+      '1 m: ' + S.p1 + ' dBm, Faktor: ' + S.nf,
+      'Fehler: ' + (S.err || '–')
+    ].join('\n');
+  }
+}
+
+let rt = now();
+setInterval(() => {
+  const t = now();
+  S.rate = (S.cnt - S.cnt0) / ((t - rt) / 1000); S.cnt0 = S.cnt; rt = t;
+  if (S.run && S.api === 'device' && S.dev && t - S.last > 3000 && t - S.watchT > 3000) watch().catch(e => { S.err = (e && e.message) || String(e); });
+  ui();
+}, 1000);
+setInterval(() => { if (S.run) ui(); }, 250);
+
+/* ---------- Radar zeichnen ---------- */
+const rr = (d, R) => R * Math.log(1 + clamp(d, 0, 50)) / Math.log(51);
+function draw(ts) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth;
+  if (w > 0) {
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(w * dpr); }
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx.clearRect(0, 0, w, w);
+    const c = w / 2, R = c - 24, f = fresh(), anim = !RM.matches;
+
+    cx.fillStyle = '#062616'; cx.beginPath(); cx.arc(c, c, R, 0, 7); cx.fill();
+    cx.strokeStyle = 'rgba(82,255,154,.55)'; cx.lineWidth = 1.5; cx.beginPath(); cx.arc(c, c, R, 0, 7); cx.stroke();
+    cx.lineWidth = 1; cx.strokeStyle = 'rgba(82,255,154,.2)';
+    cx.beginPath(); cx.moveTo(c - R, c); cx.lineTo(c + R, c); cx.moveTo(c, c - R); cx.lineTo(c, c + R); cx.stroke();
+    cx.font = '12px Inter, system-ui, sans-serif'; cx.textAlign = 'left'; cx.textBaseline = 'bottom';
+    for (const d of [1, 3, 10, 30]) {
+      const r = rr(d, R);
+      cx.strokeStyle = 'rgba(82,255,154,.2)'; cx.beginPath(); cx.arc(c, c, r, 0, 7); cx.stroke();
+      cx.fillStyle = 'rgba(156,200,174,.9)'; cx.fillText(d + ' m', c + r * 0.72 + 3, c - r * 0.69 - 2);
+    }
+
+    if (S.h != null) {
+      cx.font = '600 13px Inter, system-ui, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      for (const [L, a] of [['N', 0], ['O', 90], ['S', 180], ['W', 270]]) {
+        const an = rad(a - S.h);
+        cx.fillStyle = L === 'N' ? '#ff6a3d' : 'rgba(156,200,174,.9)';
+        cx.fillText(L, c + (R + 13) * Math.sin(an), c - (R + 13) * Math.cos(an));
+      }
+    }
+
+    if (S.run && anim) {
+      const a = (ts / 1000 * 1.5) % (2 * Math.PI) - Math.PI / 2;
+      for (let i = 0; i < 16; i++) {
+        cx.fillStyle = 'rgba(82,255,154,' + (0.11 * (1 - i / 16)).toFixed(3) + ')';
+        cx.beginPath(); cx.moveTo(c, c); cx.arc(c, c, R, a - (i + 1) * 0.04, a - i * 0.04); cx.closePath(); cx.fill();
+      }
+    }
+
+    if (S.peil && S.h != null) {
+      cx.strokeStyle = '#52ff9a'; cx.lineWidth = 5;
+      for (let i = 0; i < 24; i++) if (S.peil.bins[i]) {
+        const a0 = rad(i * 15 - S.h) - Math.PI / 2;
+        cx.beginPath(); cx.arc(c, c, R + 3, a0 + 0.02, a0 + rad(15) - 0.02); cx.stroke();
+      }
+      cx.lineWidth = 1;
+    }
+
+    if (f) {
+      const r = rr(dist(S.k), R);
+      if (S.brg != null && S.h != null && !S.peil) {
+        const old = stale(), an = rad(S.brg - S.h);
+        const x = c + r * Math.sin(an), y = c - r * Math.cos(an), p = anim ? Math.sin(ts / 220) * 3 : 0;
+        cx.strokeStyle = old ? 'rgba(156,200,174,.35)' : 'rgba(82,255,154,.45)'; cx.setLineDash([4, 5]);
+        cx.beginPath(); cx.moveTo(c, c); cx.lineTo(x, y); cx.stroke(); cx.setLineDash([]);
+        cx.fillStyle = old ? 'rgba(156,200,174,.18)' : 'rgba(82,255,154,.28)';
+        cx.beginPath(); cx.arc(x, y, 18 + p, 0, 7); cx.fill();
+        cx.fillStyle = old ? '#7fa892' : '#52ff9a';
+        cx.beginPath(); cx.arc(x, y, 9, 0, 7); cx.fill();
+      } else {
+        cx.setLineDash([7, 7]); cx.lineWidth = 3;
+        cx.strokeStyle = 'rgba(82,255,154,' + (anim ? (0.6 + 0.3 * Math.sin(ts / 300)).toFixed(2) : '0.8') + ')';
+        cx.beginPath(); cx.arc(c, c, r, 0, 7); cx.stroke();
+        cx.setLineDash([]); cx.lineWidth = 1;
+      }
+    }
+
+    cx.fillStyle = '#e3fbec';
+    cx.beginPath(); cx.moveTo(c, c - 11); cx.lineTo(c + 7, c + 7); cx.lineTo(c, c + 3); cx.lineTo(c - 7, c + 7); cx.closePath(); cx.fill();
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+ui();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
