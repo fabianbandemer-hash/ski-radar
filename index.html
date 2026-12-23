@@ -105,6 +105,7 @@ details li{margin:4px 0}
   <label class="f"><span>Name beginnt mit<small>z. B. SKI für SKI-L und SKI-R</small></span><input id="pre" type="text" value="SKI" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
   <label class="f"><span>Signal bei 1 m (dBm)<small>Datenblatt −59, besser selbst messen</small></span><input id="p1" type="number" step="1" min="-100" max="-20" value="-59" inputmode="numeric"></label>
   <button id="cal" type="button" disabled>1-m-Wert messen (5 s, Handy 1 m vom Beacon)</button>
+  <button id="any" type="button" style="width:100%;margin-top:10px">Beacon aus allen Geräten auswählen</button>
   <label class="f"><span>Umgebungsfaktor<small>2 = freie Sicht, 2,5–3 = Schnee, Bäume</small></span><input id="nf" type="number" step="0.1" min="1.5" max="4" value="2" inputmode="decimal"></label>
   <label class="f"><span>Demo-Modus<small>Simuliert einen versteckten Beacon, ohne Bluetooth</small></span><input id="demo" type="checkbox"></label>
 </details>
@@ -132,7 +133,7 @@ const S = {
   run: false, demo: false, pre: 'SKI', p1: -59, nf: 2, snd: true,
   h: null, hSrc: '', compass: false,
   k: null, P: 16, fast: null, slow: null, raw: null, last: 0, cnt: 0, cnt0: 0, rate: 0, startT: 0,
-  name: '', seen: new Map(), target: '', api: '', err: '', dev: null, devPre: '', ab: null, scan: null, watchT: 0,
+  name: '', seen: new Map(), all: new Map(), target: '', api: '', err: '', dev: null, devPre: '', ab: null, scan: null, watchT: 0,
   brg: null, brgT: 0, brgK: null, q: 0, peil: null, cal: null, found: false,
   msg: '', msgT: 0, wl: null
 };
@@ -171,25 +172,44 @@ function feed(r, name) {
 function onAdv(e) {
   const r = e.rssi;
   if (typeof r !== 'number' || r === 127 || r >= 0) return;
-  const name = (e.device && e.device.name) || e.name || '';
+  const nm = [e.name, e.device && e.device.name].filter(Boolean);
+  const name = nm[0] || '';
   if (S.api === 'scan') {
-    if (!name.toUpperCase().startsWith(S.pre.toUpperCase())) return;
-    const isNew = !S.seen.has(name);
-    S.seen.set(name, now());
-    if (!S.target) S.target = name;
-    if (isNew) chips();
-    if (name !== S.target) return;
+    const id = (e.device && e.device.id) || name || '?';
+    const label = [...new Set(nm)].join(' / ') || 'Gerät ' + String(id).slice(0, 6);
+    S.all.set(id, { label, r, t: now() });
+    const pre = S.pre.toUpperCase();
+    if (nm.some(n => { const u = n.toUpperCase(); return u.startsWith(pre) || u.startsWith('HOLY'); }) && !S.seen.has(id)) {
+      S.seen.set(id, label);
+      if (!S.target) S.target = id;
+      chips();
+    }
+    if (id !== S.target) return;
+    feed(r, S.seen.get(id) || label);
+    return;
   }
   feed(r, name || S.name);
 }
 
-function chips() {
+function pick(id, label) {
+  S.target = id; S.k = null; S.brg = null; S.name = label;
+  if (!S.seen.has(id)) S.seen.set(id, label);
+  chips();
+}
+function chips(all) {
   const c = $('chips'); c.textContent = '';
-  if (S.seen.size < 2) return;
-  for (const n of S.seen.keys()) {
+  let list;
+  if (all) {
+    const t = now();
+    list = [...S.all.entries()].filter(([, v]) => t - v.t < 5000).sort((a, b) => b[1].r - a[1].r).slice(0, 8).map(([id, v]) => [id, v.label + ' (' + v.r + ')']);
+  } else {
+    if (S.seen.size < 2) return;
+    list = [...S.seen.entries()];
+  }
+  for (const [id, label] of list) {
     const b = document.createElement('button');
-    b.type = 'button'; b.textContent = n; b.setAttribute('aria-pressed', String(n === S.target));
-    b.addEventListener('click', () => { S.target = n; S.k = null; S.brg = null; S.name = n; chips(); });
+    b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', String(id === S.target));
+    b.addEventListener('click', () => pick(id, label.replace(/ \(-?\d+\)$/, '')));
     c.append(b);
   }
 }
@@ -206,7 +226,7 @@ async function startBLE() {
   }
   S.api = 'device';
   if (!S.dev || S.devPre !== S.pre) {
-    S.dev = await bt.requestDevice({ filters: [{ namePrefix: S.pre }] });
+    S.dev = await bt.requestDevice(S.anyDev ? { acceptAllDevices: true } : { filters: [{ namePrefix: S.pre }, { namePrefix: 'Holy' }] });
     S.devPre = S.pre;
   }
   S.name = S.dev.name || S.pre;
@@ -386,7 +406,7 @@ function stop() {
 $('go').addEventListener('click', async () => {
   if (S.run) { stop(); return; }
   audioOn(); wake();
-  S.err = ''; S.cnt = 0; S.k = null; S.brg = null; S.startT = now(); S.seen.clear(); S.target = ''; chips();
+  S.err = ''; S.cnt = 0; S.k = null; S.brg = null; S.startT = now(); S.seen.clear(); S.all.clear(); S.target = ''; S.listT = 0; chips();
   const pc = startCompass().catch(e => { S.err = 'Kompass: ' + ((e && e.message) || e); return false; });
   S.run = true;
   if (S.demo) {
@@ -400,6 +420,14 @@ $('go').addEventListener('click', async () => {
   try { await startBLE(); hint('Suche läuft …'); }
   catch (e) { S.run = false; stopBLE(); S.err = (e && (e.name + ': ' + e.message)) || String(e); hint(bleMsg(e)); }
   ui();
+});
+$('any').addEventListener('click', async () => {
+  const bt = navigator.bluetooth;
+  if (bt && bt.requestLEScan && S.run && S.api === 'scan') { chips(true); hint('Wähl unten das Gerät mit dem stärksten Signal (Zahl nahe 0).'); return; }
+  if (S.run) stop();
+  S.anyDev = true; S.dev = null;
+  $('go').click();
+  S.anyDev = false;
 });
 $('peil').addEventListener('click', () => { if (S.peil) endPeil(); else startPeil(); ui(); });
 $('snd').addEventListener('click', () => { S.snd = !S.snd; if (S.snd) audioOn(); save(); ui(); });
@@ -451,6 +479,7 @@ function ui() {
   if (t - S.msgT > 5000 && !S.peil) {
     let m;
     if (!S.run) m = S.demo ? 'Demo-Modus an: „Suche starten“ versteckt einen virtuellen Beacon.' : 'Drück „Suche starten“ und wähl deinen Beacon aus.';
+    else if (S.api === 'scan' && !S.target && S.listT) m = 'Kein Gerät mit „' + S.pre + '“ im Namen gefunden. Tipp oben das Gerät mit dem stärksten Signal an (Zahl nahe 0).';
     else if (!f) m = S.cnt === 0 && t - S.startT > 8000
       ? 'Noch kein Signal. In Bluefy „Enable BLE Advertisements“ einschalten und Bluefy neu starten. Hat der Beacon Batterie?'
       : 'Kein Signal – geh ein Stück in eine andere Richtung oder warte kurz.';
@@ -469,6 +498,8 @@ function ui() {
       'Web Bluetooth: ' + (bt ? 'ja' : 'nein') + ', requestLEScan: ' + (bt && bt.requestLEScan ? 'ja' : 'nein'),
       'Kompass: ' + (S.h != null ? Math.round(S.h) + '° (' + (S.hSrc || 'manuell') + ')' : 'kein Wert'),
       'Pakete: ' + S.cnt + ' gesamt, ' + S.rate.toFixed(1) + ' pro s',
+      'Geräte in Reichweite: ' + S.all.size + (S.all.size ? ' (' + [...S.all.values()].sort((x, y) => y.r - x.r).slice(0, 4).map(v => v.label + ' ' + v.r).join(', ') + ')' : ''),
+      'Gewählt: ' + (S.name || '–'),
       'Letzter Rohwert: ' + (S.raw ?? '–') + ' dBm, gefiltert: ' + (S.k != null ? S.k.toFixed(1) : '–'),
       'Peilung: ' + (S.brg != null ? Math.round(S.brg) + '°, Kontrast ' + S.q.toFixed(1) + ' dB' : '–'),
       '1 m: ' + S.p1 + ' dBm, Faktor: ' + S.nf,
@@ -482,6 +513,7 @@ setInterval(() => {
   const t = now();
   S.rate = (S.cnt - S.cnt0) / ((t - rt) / 1000); S.cnt0 = S.cnt; rt = t;
   if (S.run && S.api === 'device' && S.dev && t - S.last > 3000 && t - S.watchT > 3000) watch().catch(e => { S.err = (e && e.message) || String(e); });
+  if (S.run && S.api === 'scan' && !S.target && S.all.size && t - S.startT > 5000 && !S.listT) { S.listT = 1; chips(true); hint('Kein Gerät mit „' + S.pre + '“ im Namen gefunden. Tipp oben das Gerät mit dem stärksten Signal an (Zahl nahe 0).'); }
   ui();
 }, 1000);
 setInterval(() => { if (S.run) ui(); }, 250);
